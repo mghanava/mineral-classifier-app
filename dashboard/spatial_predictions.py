@@ -46,7 +46,10 @@ _ORDER_SOURCES = {
     "src/utilities/pred_utils.py": "8f442d5579c2981d1168458462a8c9e79200a387bfbf617f3111cfdcacac6f05",
     "src/utilities/raw_graphs.py": "e1e99be3f19d48779b68f58d1b2cfa4094ced7b7eb2b08aee20855f892d99124",
     "src/utilities/preprocessing.py": "1105335cc8df33e5762acc010feec52b5f27ac17c4e7abb74421db22c968bb3d",
-    "src/utilities/calibration_utils.py": "3dd7ddf64a037ae80e4af0e48b0b9ccbbe6d9211daca051a7e50c377279cd108",
+    "src/utilities/calibration_utils.py": (
+        "3dd7ddf64a037ae80e4af0e48b0b9ccbbe6d9211daca051a7e50c377279cd108",
+        "fe252f05ba79084531e59335391c5d340e99bb0502ab6084d343ad761e9ebe5a",
+    ),
     "src/utilities/general_utils.py": "2e020b69c0bd505b9240a716a3cd9aa3de70143669502fb33636e5e21eeb3df8",
 }
 # Float32 softmax/normalization, CSV decimal roundtrip and reduction roundoff.
@@ -365,8 +368,9 @@ def _join_in_workspace(root: Path, cycle: int) -> PredictionJoin:
         )
 
     try:
-        for path, digest in _ORDER_SOURCES.items():
-            if sha256(plain_path(root, path).read_bytes()).hexdigest() != digest:
+        for path, digests in _ORDER_SOURCES.items():
+            reviewed = (digests,) if isinstance(digests, str) else digests
+            if sha256(plain_path(root, path).read_bytes()).hexdigest() not in reviewed:
                 raise ValueError(
                     f"Producer row order has not been verified for this version of {path}."
                 )

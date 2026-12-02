@@ -679,14 +679,8 @@ class _Validator:
             else:
                 self.range(
                     path,
-                    lambda x: x != 0,
-                    "Use a nonzero initial temperature to avoid division by zero.",
-                )
-                self.range(
-                    path,
-                    lambda x: x >= 0,
-                    "A negative temperature reverses the ordering of logits.",
-                    severity="warning",
+                    lambda x: x > 0,
+                    "Use a strictly positive initial temperature.",
                 )
         else:
             self.inactive(

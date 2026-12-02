@@ -277,6 +277,18 @@ class CalibrationMetrics:
         )
 
 
+def _require_valid_temperature(temperature: object, operation: str) -> None:
+    if (
+        not isinstance(temperature, torch.Tensor)
+        or temperature.ndim != 0
+        or not temperature.is_floating_point()
+        or not (torch.isfinite(temperature) & (temperature > 0))
+    ):
+        raise ValueError(
+            f"{operation}: temperature must be a finite, strictly positive scalar."
+        )
+
+
 class TemperatureScaling(nn.Module):
     """Applies temperature scaling to logits for model calibration.
 
@@ -301,7 +313,9 @@ class TemperatureScaling(nn.Module):
 
         """
         super().__init__()
-        self.T = nn.Parameter(torch.tensor(initial_temperature, device=device))
+        temperature = torch.tensor(initial_temperature, device=device)
+        _require_valid_temperature(temperature, "Initializing temperature scaling")
+        self.T = nn.Parameter(temperature)
 
     def forward(self, logits):
         """Apply Beta calibration to the input logits.
@@ -315,6 +329,7 @@ class TemperatureScaling(nn.Module):
                 Shape matches input logits.
 
         """
+        _require_valid_temperature(self.T, "Scaling logits")
         return logits / self.T
 
 
@@ -1152,6 +1167,10 @@ class CalibratedModel:
         """
         if not self.calibrated:
             raise RuntimeError("Model must be calibrated before saving")
+        if self.method == "temperature":
+            _require_valid_temperature(
+                getattr(self.model, "T", None), "Saving temperature calibrator"
+            )
 
         # Create comprehensive state dictionary
         state = {
@@ -1331,6 +1350,10 @@ class CalibratedModel:
             # Backward pass
             loss.backward(retain_graph=True)
             optimizer.step()
+            if self.method == "temperature":
+                _require_valid_temperature(
+                    self.model.T, "Updating temperature with Adam"
+                )
             track_losses.append(loss.item())
             track_gradients.append(self._calculate_parameter_gradients(self.model))
 
@@ -1463,6 +1486,12 @@ class CalibratedModel:
         instance.calibrated = state["calibrated"]
         instance.base_model = None  # Will be set externally if needed
 
+        if instance.method == "temperature" and (
+            state["model_state"] is None
+            or state["model_state"]["model_class"] != "TemperatureScaling"
+        ):
+            raise ValueError("Missing temperature state. Regenerate the calibrator.")
+
         # Restore parametric model
         if state["model_state"] is not None:
             model_class_name = state["model_state"]["model_class"]
@@ -1486,7 +1515,13 @@ class CalibratedModel:
                 raise ValueError(f"Unknown model class: {model_class_name}")
 
             # Load the state dictionary
-            instance.model.load_state_dict(state["model_state"]["state_dict"])
+            parameters = state["model_state"]["state_dict"]
+            if isinstance(instance.model, TemperatureScaling):
+                operation = "Loading temperature calibrator. Regenerate the calibrator if invalid"
+                _require_valid_temperature(parameters.get("T"), operation)
+            instance.model.load_state_dict(parameters)
+            if isinstance(instance.model, TemperatureScaling):
+                _require_valid_temperature(instance.model.T, operation)
             instance.model.eval()  # Set to evaluation mode
         else:
             instance.model = None

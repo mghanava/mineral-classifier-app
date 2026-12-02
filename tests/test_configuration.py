@@ -431,7 +431,21 @@ def test_seed_scopes_and_device_syntax(configuration, monkeypatch, device):
     [
         ("temperature", "initial_temperature", 1, "error", "invalid_type"),
         ("temperature", "initial_temperature", 0.0, "error", "out_of_range"),
-        ("temperature", "initial_temperature", -1.0, "warning", "unusual_value"),
+        ("temperature", "initial_temperature", -1.0, "error", "out_of_range"),
+        (
+            "temperature",
+            "initial_temperature",
+            float("inf"),
+            "error",
+            "nonfinite_number",
+        ),
+        (
+            "temperature",
+            "initial_temperature",
+            float("nan"),
+            "error",
+            "nonfinite_number",
+        ),
         ("platt", "eps", 0, "error", "out_of_range"),
         ("beta", "eps", 0.5, "warning", "unusual_value"),
         ("dirichlet", "initial_temperature", 0, "info", "inactive_setting"),

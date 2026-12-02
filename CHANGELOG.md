@@ -6,6 +6,10 @@ Record actual changes only. Use Added, Changed, Deprecated, Removed, Fixed and S
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject nonpositive and nonfinite temperatures in active temperature configuration and at initialization, training, inference, save, and load. Valid temperature artifacts retain their existing format. Regenerate invalid legacy temperature calibrators.
+
 ## [0.2.0.dev3] - 2026-11-27
 
 The synthetic spatial ML workbench now spans four pages: Home, Configure, Run and Results. The owner accepted all M3 implementation milestones. [Design, diagnostic inventory and review](docs/ui_ux_design.md#m36-application-wide-visual-refinement)
