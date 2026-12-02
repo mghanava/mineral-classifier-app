@@ -115,27 +115,21 @@ class AnalyzeDrift:
         )
         self.save_path = save_path
 
-    def _mmd_unbiased(self, X1: torch.Tensor, X2: torch.Tensor) -> float:
-        """Compute unbiased MMD² estimate.
+    def _mmd_v_statistic(self, X1: torch.Tensor, X2: torch.Tensor) -> float:
+        """Compute the RBF MMD² V-statistic using all within- and cross-sample pairs.
 
         Args:
             X1: First sample, tensor of shape (n1, d)
             X2: Second sample, tensor of shape (n2, d)
 
         Returns:
-            Unbiased MMD² estimate
+            MMD² estimate with within-sample diagonals included.
 
         """
-        K_XX = self._rbf_kernel(
-            X1, X1, self.gamma
-        ).mean()  # the average similarity within the first dataset
-        K_YY = self._rbf_kernel(
-            X2, X2, self.gamma
-        ).mean()  # the average similarity within the second dataset
-        K_XY = self._rbf_kernel(
-            X1, X2, self.gamma
-        ).mean()  # the cross-similarity between the two datasets
-        return (K_XX + K_YY - 2 * K_XY).item()
+        within_reference = self._rbf_kernel(X1, X1, self.gamma).mean()
+        within_incoming = self._rbf_kernel(X2, X2, self.gamma).mean()
+        between_samples = self._rbf_kernel(X1, X2, self.gamma).mean()
+        return (within_reference + within_incoming - 2 * between_samples).item()
 
     def _energy_statistic(self, X1: torch.Tensor, X2: torch.Tensor) -> float:
         """Compute the energy statistic between two samples.
@@ -230,7 +224,7 @@ class AnalyzeDrift:
         if self.X1_scaled is None or self.X2_scaled is None:
             raise ValueError("self.X1_scaled and self.X2_scaled must not be None.")
         statistic = {
-            "mmd": self._mmd_unbiased,
+            "mmd": self._mmd_v_statistic,
             "energy": self._energy_statistic,
             "max_sliced_wasserstein": self._max_sliced_wasserstein,
             "sinkhorn_wasserstein": self._sinkhorn_wasserstein,
@@ -299,14 +293,8 @@ class AnalyzeDrift:
             Kernel matrix of shape (n1, n2)
 
         """
-        # Compute squared (**2) Euclidean distance (L2 norm)
         dist_sq = torch.cdist(X1, X2, p=2) ** 2
-        # Apply RBF kernel
-        kernel = torch.exp(-gamma * dist_sq)
-        # Remove diagonal (represent the similarity of each point with itself which artificially inflates the within-dataset similarity and introduces bias) for unbiased estimate (a point's similarity to itself is not informative about the distribution)
-        if X1.numel() == X2.numel() and torch.equal(X1.flatten(), X2.flatten()):
-            kernel.fill_diagonal_(0)
-        return kernel
+        return torch.exp(-gamma * dist_sq)
 
     def _median_heuristic_gamma(self, X1: torch.Tensor, X2: torch.Tensor) -> float:
         """Compute median heuristic for gamma selection.

@@ -17,6 +17,7 @@ from sklearn.preprocessing import StandardScaler
 from torch import nn
 from torch_geometric.data import Data
 
+from dashboard.drift_summary import parse_drift_report
 from src.stages import (
     analyze_drift,
     evaluate,
@@ -537,7 +538,7 @@ def test_drift_uses_raw_marginals_and_shared_multivariate_transform(
 
     for method in (
         "_median_heuristic_gamma",
-        "_mmd_unbiased",
+        "_mmd_v_statistic",
         "_energy_statistic",
         "_wasserstein_distance",
         "_plot_marginal_distributions",
@@ -566,7 +567,7 @@ def test_drift_uses_raw_marginals_and_shared_multivariate_transform(
         for actual, wanted in zip(inputs[0], expected, strict=True):
             assert actual.dtype == np.float64
             np.testing.assert_allclose(actual, wanted)
-        if name in ("_mmd_unbiased", "_energy_statistic", "_wasserstein_distance"):
+        if name in ("_mmd_v_statistic", "_energy_statistic", "_wasserstein_distance"):
             assert len(inputs) == 3
             combined = sorted(map(tuple, np.vstack(transformed)))
             for left, right in inputs[1:]:
@@ -612,9 +613,9 @@ def test_drift_uses_raw_marginals_and_shared_multivariate_transform(
         mask = ~torch.eye(len(values), dtype=torch.bool)
         expected_gamma = 1 / (2 * (distances[mask].median().item() + 1e-8) ** 2)
         assert metadata["effective_gamma"] == pytest.approx(expected_gamma)
-    assert (output / "drift_results.txt").read_text(encoding="utf-8").count(
-        "Statistic:"
-    ) == 3
+    report = (output / "drift_results.txt").read_text(encoding="utf-8")
+    tests = parse_drift_report(report, metadata["wasserstein_method"])
+    assert tuple(test.method for test in tests) == ("mmd", "energy", "wasserstein")
     assert len(list(output.glob("*.png"))) == 4
     np.testing.assert_array_equal(
         load_cycle_data(paths["base_data"], resolve_graph_protocol(params))[0].features,

@@ -9,6 +9,7 @@ Record actual changes only. Use Added, Changed, Deprecated, Removed, Fixed and S
 ### Fixed
 
 - Reject nonpositive and nonfinite temperatures in active temperature configuration and at initialization, training, inference, save, and load. Valid temperature artifacts retain their existing format. Regenerate invalid legacy temperature calibrators.
+- Compute drift RBF MMD² with the diagonal-inclusive V-statistic. Every kernel pair contributes regardless of row order or duplicate values. Historical MMD numbers may differ when recomputed.
 
 ## [0.2.0.dev3] - 2026-11-27
 
