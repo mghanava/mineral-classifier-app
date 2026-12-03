@@ -4,11 +4,15 @@ import json
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from PIL import Image
 from test_model_results import _copy_quick, _find, _open_dashboard
 
+from dashboard import components, cycle_comparison, drift_results
 from dashboard.artifacts import Workspace
 from dashboard.cycle_comparison import (
     POPULATIONS,
@@ -17,7 +21,14 @@ from dashboard.cycle_comparison import (
     chart_incompatibility,
     drift_context_changes,
 )
-from dashboard.drift_results import DIAGNOSTICS, NATIVE, SETTINGS, shared_histogram
+from dashboard.drift_results import (
+    DIAGNOSTICS,
+    NATIVE,
+    REPORT,
+    SETTINGS,
+    render_drift,
+    shared_histogram,
+)
 from dashboard.drift_summary import (
     MODEL_REPRESENTATION,
     RAW_REPRESENTATION,
@@ -111,6 +122,7 @@ def test_wasserstein_and_report_threshold(tmp_path, sliced, sinkhorn, method, de
     drift = _read(tmp_path, expected, _document(expected, method), method)
     assert drift.wasserstein == method and detail in drift.wasserstein_context
     assert [item.detected for item in drift.tests] == [True, False, False]
+    assert [item.p_value for item in drift.tests] == [0.04999, 0.05, 0.05001]
     assert drift.tests[0].statistic == -1.25e-5
     assert not drift.early_stopping.enabled
     expected["feature_names"] = ["Quartz"]
@@ -190,12 +202,150 @@ def test_raw_histogram_proportions_and_diagnostic_representations():
     assert reference.sum() == incoming.sum() == 1
     assert shared_histogram(np.ones(4), np.ones(2))[0].size == 31
     caption = DIAGNOSTICS["Original raw feature distributions"][1]
-    assert RAW_REPRESENTATION in caption and "transformed features" in caption
+    assert RAW_REPRESENTATION in caption and "use raw feature columns" in caption
     assert all(
         MODEL_REPRESENTATION in text
         for name, (_, text) in DIAGNOSTICS.items()
         if name != "Original raw feature distributions"
     )
+
+
+def test_descriptive_cycle_view_and_lazy_originals(tmp_path, monkeypatch):
+    """Render the boundary fixtures and read originals only when requested."""
+    expected = _metadata()
+    document = _document(expected)
+    drift = _read(tmp_path, expected, document)
+    workspace = Workspace(tmp_path)
+    directory = Path("drift_analysis/cycle_1")
+    originals = workspace.results / directory
+    originals.mkdir(parents=True)
+    report = _report().encode()
+    settings = json.dumps(document, indent=2).encode()
+    (originals / "drift_results.txt").write_bytes(report)
+    (originals / "drift_metadata.json").write_bytes(settings)
+    Image.new("RGB", (8, 8), "white").save(originals / "marginal_distributions.png")
+    reads = []
+    original_read = Workspace.read_bytes
+
+    def capture(instance, path):
+        reads.append(path)
+        return original_read(instance, path)
+
+    monkeypatch.setattr(Workspace, "read_bytes", capture)
+    ui = MagicMock()
+    ui.columns.return_value = (MagicMock(), MagicMock())
+    monkeypatch.setattr(drift_results, "st", ui)
+    monkeypatch.setattr(components, "st", ui)
+    summary = SimpleNamespace(drift=drift)
+    evidence = SimpleNamespace(correspondence="Verified matching")
+    monkeypatch.setattr(drift_results, "scope_summary", lambda *_: (summary, evidence))
+    checked = object()
+
+    ui.selectbox.return_value = "Overview only"
+    assert render_drift(workspace, 1, checked)
+    assert not reads
+    rendered = ui.dataframe.call_args.args[0]
+    assert rendered.columns.tolist() == [
+        "Method",
+        "Statistic",
+        "Recorded p-value",
+        "Report cutoff",
+    ]
+    assert rendered["Recorded p-value"].tolist() == [0.04999, 0.05, 0.05001]
+    assert rendered["Statistic"].tolist() == [-1.25e-5] * 3
+    assert rendered["Report cutoff"].tolist() == [
+        "Below cutoff",
+        "At or above cutoff",
+        "At or above cutoff",
+    ]
+    assert any(
+        "Verified matching" in call.args[0] for call in ui.caption.call_args_list
+    )
+    assert any("full precision" in call.args[0] for call in ui.caption.call_args_list)
+    events = [
+        call[0] for call in ui.method_calls if call[0] in ("markdown", "dataframe")
+    ]
+    assert events.index("dataframe") >= 2
+    assert "Descriptive comparison" in ui.markdown.call_args_list[1].args[0]
+    assert not ui.text.called
+
+    ui.selectbox.return_value = SETTINGS
+    assert render_drift(workspace, 1, checked)
+    assert not reads
+    assert ui.download_button.call_args.args[1]() == settings
+    assert reads == [directory / "drift_metadata.json"]
+
+    ui.selectbox.return_value = REPORT
+    assert render_drift(workspace, 1, checked)
+    assert ui.text.call_args.args[0].encode() == report
+    assert any(
+        "Original producer output" in call.args[0] for call in ui.caption.call_args_list
+    )
+    assert ui.download_button.call_args.args[1]() == report
+    assert reads[1:] == [directory / "drift_results.txt"] * 2
+
+    ui.selectbox.return_value = "Original raw feature distributions"
+    assert render_drift(workspace, 1, checked)
+    assert reads[-1] == directory / "marginal_distributions.png"
+    assert "use raw feature columns" in ui.caption.call_args.args[0]
+    assert "archived descriptive diagnostics" in ui.caption.call_args.args[0]
+
+
+@pytest.mark.parametrize("checked", [None, object()])
+def test_cycle_view_leaves_unavailable_evidence_to_fallback(monkeypatch, checked):
+    """Suppress native diagnostics and leave the existing fallback in control."""
+    ui = MagicMock()
+    ui.session_state = {"_drift_raw_snapshot": object()}
+    monkeypatch.setattr(drift_results, "st", ui)
+    monkeypatch.setattr(drift_results, "scope_summary", lambda *_: (None, None))
+    workspace = MagicMock(spec=Workspace)
+    assert render_drift(workspace, 1, checked) is False
+    assert "_drift_raw_snapshot" not in ui.session_state
+    assert (
+        not ui.dataframe.called and not ui.selectbox.called and not workspace.mock_calls
+    )
+    assert "unavailable" in ui.info.call_args.args[0]
+    assert "Original producer output" in ui.caption.call_args.args[0]
+
+
+@pytest.mark.parametrize("second_available", [True, False])
+def test_descriptive_cycle_comparison(tmp_path, monkeypatch, second_available):
+    """Keep neutral cutoff labels and per-cycle evidence beside each result."""
+    expected = _metadata()
+    drift = _read(tmp_path, expected, _document(expected))
+    one = ComparisonCycle(1, "Verified matching", drift=drift)
+    second = replace(drift, cycle=2, effective_gamma=0.2) if second_available else None
+    two = ComparisonCycle(
+        2, "Verified matching" if second_available else "Unverified", drift=second
+    )
+    ui = MagicMock()
+    ui.columns.return_value = (MagicMock(), MagicMock())
+    monkeypatch.setattr(cycle_comparison, "st", ui)
+    ui.expander.return_value.open = False
+    cycle_comparison._drift_comparison((one, two))
+    assert not ui.markdown.called and not ui.columns.called
+
+    ui.expander.return_value.open = True
+    cycle_comparison._drift_comparison((one, two))
+    assert "Descriptive comparison" in ui.markdown.call_args_list[0].args[0]
+    assert (
+        "no cross-cycle statistical comparison" in ui.caption.call_args_list[1].args[0]
+    )
+    method_rows = ui.markdown.call_args_list[2].args[0]
+    assert "Recorded p-value 0.04999 · Report cutoff: Below cutoff" in method_rows
+    for bound in ("0.05", "0.05001"):
+        assert (
+            f"Recorded p-value {bound} · Report cutoff: At or above cutoff"
+            in method_rows
+        )
+    assert "Detected" not in method_rows
+    if second_available:
+        ui.write.assert_not_called()
+        assert "Effective RBF gamma" in ui.caption.call_args_list[2].args[0]
+        assert ui.markdown.call_args.args[0] == method_rows
+    else:
+        ui.write.assert_called_once_with("Unavailable")
+        assert "Cycle 2 · Unverified" in ui.markdown.call_args.args[0]
 
 
 def test_comparison_compatibility_and_metric_semantics():
@@ -292,7 +442,13 @@ def test_genuine_drift_comparison_and_lazy_navigation(tmp_path, monkeypatch):
     _find(app, "selectbox", "Learning cycle").select(1).run()
     _find(app, "selectbox", "Result section").select("Distribution drift").run()
     assert not reads and not app.get("plotly_chart")
-    assert app.dataframe[0].value["Finding"].tolist() == ["Not detected"] * 3
+    assert (
+        app.dataframe[0].value["Report cutoff"].tolist() == ["At or above cutoff"] * 3
+    )
+    assert app.dataframe[0].value["Recorded p-value"].tolist() == pytest.approx(
+        [11 / 19, 14 / 19, 1 / 19]
+    )
+    assert any("Descriptive comparison" in item.value for item in app.markdown)
     _find(app, "selectbox", "Supporting diagnostic").select(SETTINGS).run()
     assert not reads
     _find(app, "selectbox", "Supporting diagnostic").select(

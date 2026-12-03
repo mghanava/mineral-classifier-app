@@ -6,6 +6,10 @@ Record actual changes only. Use Added, Changed, Deprecated, Removed, Fixed and S
 
 ## [Unreleased]
 
+### Changed
+
+- Present synthetic drift in Results as a descriptive comparison, with recorded p-values and neutral report cutoff labels. Keep the original producer reports available.
+
 ### Fixed
 
 - Reject nonpositive and nonfinite temperatures in active temperature configuration and at initialization, training, inference, save, and load. Valid temperature artifacts retain their existing format. Regenerate invalid legacy temperature calibrators.

@@ -1,4 +1,4 @@
-"""Present verified drift findings and one selected diagnostic."""
+"""Present verified descriptive drift results and one selected diagnostic."""
 
 from pathlib import Path
 from pickle import UnpicklingError
@@ -12,10 +12,11 @@ from numpy.typing import NDArray
 from dashboard.artifacts import Workspace
 from dashboard.components import show_artifact
 from dashboard.drift_summary import (
+    DESCRIPTIVE_COMPARISON,
     METHOD_LABELS,
     MODEL_REPRESENTATION,
     RAW_REPRESENTATION,
-    REPORT_THRESHOLD,
+    REPORT_CUTOFF_NOTE,
     DriftSummary,
 )
 from dashboard.experiment_summary import BLUE, ORANGE
@@ -26,11 +27,15 @@ from dashboard.spatial_data import PopulationKind, read_population
 NATIVE = "Selected raw feature"
 SETTINGS = "Technical settings"
 REPORT = "Original test report"
+ORIGINAL_REPORT_CONTEXT = (
+    "**Original producer output** · The report's detection wording reflects its cutoff rule. "
+    "The comparison is descriptive."
+)
 DIAGNOSTICS = {
     "Original raw feature distributions": (
         "marginal_distributions.png",
-        f"{RAW_REPRESENTATION} · Histograms and means use raw values. "
-        "The KS and Mann-Whitney annotations use the corresponding transformed features.",
+        f"{RAW_REPRESENTATION} · Histograms, means, and KS and Mann-Whitney annotations "
+        "use raw feature columns. The annotations are archived descriptive diagnostics.",
     ),
     "Within- and cross-set distances": (
         "distance_distributions.png",
@@ -187,10 +192,8 @@ def _settings(drift: DriftSummary, workspace: Workspace, metadata_path: Path) ->
             )
         with interpretation:
             st.markdown(
-                "**Permutation assumptions**  \n"
-                "The tests shuffle individual observations and assume exchangeability under the null. "
-                "Spatial dependence can violate that assumption and limit interpretation of the p-values. "
-                "Small permutation budgets yield coarse, variable p-values, especially near the report cutoff."
+                "**Permutation details**  \n"
+                "The tests shuffle individual rows. Spatial dependence can affect the resulting p-values."
             )
             st.caption(
                 "The report cutoff applies to the published p-value. The early-stop threshold "
@@ -209,14 +212,15 @@ def _settings(drift: DriftSummary, workspace: Workspace, metadata_path: Path) ->
 def render_drift(
     workspace: Workspace, cycle: int, checked: Verification | None
 ) -> bool:
-    """Render checked findings, leaving the existing fallback for other evidence states."""
+    """Render checked results or leave original diagnostics to the existing fallback."""
     summary, evidence = scope_summary(checked, cycle, "analyze_drift")
     drift = summary.drift if summary else None
     if checked is None or drift is None:
         st.session_state.pop("_drift_raw_snapshot", None)
         st.info(
-            "Verified drift findings are unavailable. Original diagnostics retain their evidence labels."
+            "Verified drift results are unavailable. Original diagnostics retain their evidence labels."
         )
+        st.caption(ORIGINAL_REPORT_CONTEXT)
         return False
 
     st.markdown("### Distribution drift")
@@ -237,7 +241,8 @@ def render_drift(
             help=f"Dataset SHA-256 {drift.incoming_sha256}",
         )
 
-    st.markdown(f"#### Permutation tests · report cutoff `p < {REPORT_THRESHOLD:g}`")
+    st.markdown(DESCRIPTIVE_COMPARISON)
+    st.caption(REPORT_CUTOFF_NOTE)
     with st.container(width=900):
         st.dataframe(
             pd.DataFrame(
@@ -245,8 +250,8 @@ def render_drift(
                     {
                         "Method": METHOD_LABELS[test.method],
                         "Statistic": test.statistic,
-                        "p-value": test.p_value,
-                        "Finding": test.finding,
+                        "Recorded p-value": test.p_value,
+                        "Report cutoff": test.cutoff_status,
                     }
                     for test in drift.tests
                 ]
@@ -255,14 +260,13 @@ def render_drift(
             column_config={
                 "Method": st.column_config.TextColumn(width=106),
                 "Statistic": st.column_config.NumberColumn(format="%.6g", width=76),
-                "p-value": st.column_config.NumberColumn(format="%.6g", width=65),
-                "Finding": st.column_config.TextColumn(width=93),
+                "Recorded p-value": st.column_config.NumberColumn(format="%.6g"),
+                "Report cutoff": st.column_config.TextColumn(),
             },
         )
     st.markdown(
         f"**Interpretation limits** · Budget {drift.budget:,} permutations per test. Small budgets give coarse "
-        "p-values, and spatial dependence can violate the row-shuffling assumption. Failure to detect drift "
-        "leaves distribution equality unresolved. Detection alone gives no evidence of predictive degradation."
+        "p-values and may limit sensitivity. A value at or above the cutoff leaves distribution equality unresolved."
     )
     directory = Path(f"drift_analysis/cycle_{cycle}")
     with st.container(width=400):
@@ -277,6 +281,7 @@ def render_drift(
         _settings(drift, workspace, directory / "drift_metadata.json")
     elif diagnostic == REPORT:
         path = directory / "drift_results.txt"
+        st.caption(ORIGINAL_REPORT_CONTEXT)
         show_artifact(workspace, path)
         st.download_button(
             "Download original test report",

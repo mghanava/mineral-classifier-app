@@ -10,6 +10,16 @@ from dashboard.dvc_evidence import same_value
 
 # analyze_drift publishes a strict p-value cutoff independently of early stopping.
 REPORT_THRESHOLD = 0.05
+DESCRIPTIVE_COMPARISON = (
+    "**Descriptive comparison** · Each cycle compares the previous cumulative base "
+    "with one incoming batch. The sample-generation design does not establish "
+    "that rows are interchangeable for a population-level test."
+)
+REPORT_CUTOFF_NOTE = (
+    f"Report cutoff uses the stored p-value at full precision (p < {REPORT_THRESHOLD:g}). "
+    "Crossing it reflects the producer's reporting rule. Population-level drift "
+    "and predictive degradation remain unverified."
+)
 RAW_REPRESENTATION = "Canonical raw features"
 MODEL_REPRESENTATION = "Frozen model feature transform"
 REPRESENTATIONS = {
@@ -40,9 +50,9 @@ class DriftTest:
         return self.p_value < REPORT_THRESHOLD
 
     @property
-    def finding(self) -> str:
-        """Name the per-method report decision."""
-        return "Detected" if self.detected else "Not detected"
+    def cutoff_status(self) -> str:
+        """Describe the producer cutoff using the full stored p-value."""
+        return "Below cutoff" if self.detected else "At or above cutoff"
 
 
 @dataclass(frozen=True)

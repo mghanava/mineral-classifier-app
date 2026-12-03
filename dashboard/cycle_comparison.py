@@ -7,7 +7,13 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard.drift_summary import METHOD_LABELS, MODEL_REPRESENTATION, DriftSummary
+from dashboard.drift_summary import (
+    DESCRIPTIVE_COMPARISON,
+    METHOD_LABELS,
+    MODEL_REPRESENTATION,
+    REPORT_CUTOFF_NOTE,
+    DriftSummary,
+)
 from dashboard.experiment_summary import BLUE, ORANGE, is_matching
 from dashboard.model_results import WEIGHTING, scope_summary
 from dashboard.provenance import Correspondence, Verification
@@ -285,7 +291,7 @@ def _paired_table(
 def _drift_comparison(cycles: tuple[ComparisonCycle, ComparisonCycle]) -> None:
     first, second = cycles
     result = st.expander(
-        "Drift findings and method context",
+        "Drift diagnostics and method context",
         key="compare-drift",
         on_change="rerun",
         type="compact",
@@ -293,16 +299,16 @@ def _drift_comparison(cycles: tuple[ComparisonCycle, ComparisonCycle]) -> None:
     if not result.open:
         return
     with result:
+        st.markdown(DESCRIPTIVE_COMPARISON)
+        st.caption(REPORT_CUTOFF_NOTE)
         st.caption(
-            "Per-method findings at p < 0.05. Each column describes its own cycle's reference and incoming populations."
+            "Each cycle compares a different pair of cohorts. This view provides no cross-cycle statistical comparison."
         )
         if first.drift and second.drift:
             changes = drift_context_changes(first.drift, second.drift)
             if changes:
                 st.caption("Recorded differences · " + " · ".join(changes))
-        st.caption(
-            "Open Distribution drift for each cycle's statistics and settings. The findings below are descriptive."
-        )
+        st.caption("Open Distribution drift for each cycle's statistics and settings.")
         columns = st.columns(2)
         for item, column in zip(cycles, columns, strict=True):
             with column:
@@ -316,7 +322,8 @@ def _drift_comparison(cycles: tuple[ComparisonCycle, ComparisonCycle]) -> None:
                 )
                 st.markdown(
                     "  \n".join(
-                        f"**{METHOD_LABELS[test.method]}** · {test.finding} (p = {test.p_value:.6g})"
+                        f"**{METHOD_LABELS[test.method]}** · Recorded p-value {test.p_value:.6g} · "
+                        f"Report cutoff: {test.cutoff_status}"
                         for test in drift.tests
                     )
                 )
