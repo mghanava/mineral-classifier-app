@@ -23,6 +23,7 @@ from dashboard.provenance import (
     Evidence,
     check_dvc_stages,
     producer_scope,
+    result_pipeline,
     stage_paths,
 )
 from dashboard.scientific_summary import ScientificReader
@@ -33,7 +34,6 @@ from dashboard.spatial_data import (
     SpatialView,
     make_population,
 )
-from scripts.setup_dvc import pipeline_definition
 from src.configuration_files import configuration_operation
 
 # The CSV has no explicit row key. Require the source implementing the reviewed
@@ -44,7 +44,10 @@ _ORDER_SOURCES = {
     "src/models/gat.py": "4274bbb7740a7c31da05a259732d77c9b69644f790f4720c4660532c4a42e0bd",
     "src/models/gcn.py": "48bc2c443285e4db334330384f757c147bfec8c0f626620c4f380a553703593e",
     "src/utilities/pred_utils.py": "8f442d5579c2981d1168458462a8c9e79200a387bfbf617f3111cfdcacac6f05",
-    "src/utilities/raw_graphs.py": "e1e99be3f19d48779b68f58d1b2cfa4094ced7b7eb2b08aee20855f892d99124",
+    "src/utilities/raw_graphs.py": (
+        "e1e99be3f19d48779b68f58d1b2cfa4094ced7b7eb2b08aee20855f892d99124",
+        "81feb9e8cd9f80162a3c03777fef55b131eac90a42ab91580e4739be38ce3300",  # SC9 development membership and digest helpers.
+    ),
     "src/utilities/preprocessing.py": "1105335cc8df33e5762acc010feec52b5f27ac17c4e7abb74421db22c968bb3d",
     "src/utilities/calibration_utils.py": (
         "3dd7ddf64a037ae80e4af0e48b0b9ccbbe6d9211daca051a7e50c377279cd108",
@@ -313,7 +316,7 @@ def _join_in_workspace(root: Path, cycle: int) -> PredictionJoin:
         raise ValueError(
             "Select a learning cycle declared in the applied configuration."
         )
-    pipeline = pipeline_definition(settings)["stages"]
+    pipeline, portable_graph = result_pipeline(settings, controls[1])
     name = f"predict_cycle_{cycle}"
     scope = producer_scope(pipeline, name)
     paths = stage_paths(scope)
@@ -331,7 +334,13 @@ def _join_in_workspace(root: Path, cycle: int) -> PredictionJoin:
         if (file := plain_path(root, path)).is_file()
     }
     stages, problems = check_dvc_stages(
-        root, settings, pipeline, scope, controls, snapshots=snapshots
+        root,
+        settings,
+        pipeline,
+        scope,
+        controls,
+        snapshots=snapshots,
+        portable_graph=portable_graph,
     )
     _recheck(root, paths, stamp)
     prediction = stages[name]

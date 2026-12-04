@@ -227,8 +227,8 @@ def retained_workspace(tmp_path):
 
 
 @pytest.mark.integration
-def test_historical_integrity_is_independent_of_current_sources(retained_workspace):
-    """Verify historical evidence before checking identical outputs under the newer sources."""
+def test_historical_integrity_checks_the_archived_source(retained_workspace):
+    """Verify historical evidence and reject a changed archived dependency."""
     workspace = retained_workspace
     old = verify_workspace(workspace)
     assert old.latest_complete_matching_cycle == 2
@@ -249,9 +249,10 @@ def test_historical_integrity_is_independent_of_current_sources(retained_workspa
     assert complete_metrics(cycle.evaluation) and complete_metrics(cycle.prediction)
     assert old.still_observed(workspace)
 
-    for name in ("train_utils.py", "eval_utils.py", "cycles_performance_utils.py"):
-        relative = Path("src/utilities") / name
-        shutil.copy2(ROOT / relative, workspace.root / relative)
+    dependency = workspace.root / "src/utilities/train_utils.py"
+    dependency.write_bytes(
+        dependency.read_bytes() + b"\n# Modified fixture dependency.\n"
+    )
     assert not old.still_observed(workspace)
     changed = verify_workspace(workspace)
     assert changed.latest_complete_matching_cycle is None

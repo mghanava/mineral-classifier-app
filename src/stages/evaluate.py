@@ -19,11 +19,10 @@ from src.utilities.graph_protocol import model_graph_settings, resolve_graph_pro
 from src.utilities.model_bundle import (
     CALIBRATION_BINDING,
     load_model_bundle,
+    verify_development_graph,
     write_calibration_binding,
 )
-from src.utilities.preprocessing import TrainingPartition
 from src.utilities.raw_graphs import (
-    build_development_graph,
     load_cycle_data,
     model_graph,
     synthetic_schema,
@@ -77,19 +76,9 @@ def run_evaluation(paths: dict, params: dict, model_name: str, *, cycle_num: int
         )
     model = get_model(model_name, model_params)
     state, bundle = load_model_bundle(Path(paths["model"]), model, *schema, settings)
-    development = build_development_graph(raw, folds, test_data, calib_data, protocol)
-    partition = TrainingPartition(
-        raw.dataset_sha256, None, development.original_node_indices.numpy()
+    verify_development_graph(
+        Path(paths["model"]), state, bundle, raw, folds, test_data, calib_data, protocol
     )
-    if (
-        state.dataset_sha256 != raw.dataset_sha256
-        or state.partition_sha256 != partition.partition_sha256
-        or bundle["training_observation_count"] != development.num_nodes
-        or bundle["training_graph_sha256"] != development.graph_sha256
-    ):
-        raise ValueError(
-            "Final model does not match the verified development pool. Retrain for this cycle."
-        )
 
     # Run evaluation
 

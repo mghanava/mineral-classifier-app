@@ -5,19 +5,39 @@ import json
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 
+import numpy as np
 import torch
 from torch.nn import Module
+from torch_geometric.data import Data
 
-from src.utilities.graph_protocol import json_digest
+from src.utilities.graph_protocol import graph_digest, json_digest, verify_graph
 from src.utilities.preprocessing import (
     FittedPreprocessing,
+    RawDataset,
+    TrainingPartition,
     load_preprocessing,
     save_preprocessing,
+)
+from src.utilities.raw_graphs import (
+    build_development_graph,
+    development_rows,
+    graph_split_digest,
 )
 from src.utilities.training_schedule import FoldTrainingResult, final_training_plan
 
 GRAPH_BINDING = "graph_binding.json"
+DEVELOPMENT_GRAPH = "development_graph.npz"
+_GRAPH_SCHEMA_VERSION = 1
+_GRAPH_FIELDS = (
+    "original_node_indices",
+    "coordinates",
+    "edge_index",
+    "edge_weight",
+    "edge_attr",
+    "edge_distance",
+)
 CALIBRATION_BINDING = "calibration_binding.json"
 
 
@@ -26,22 +46,39 @@ def publish_model(
     model: Module,
     state: FittedPreprocessing,
     settings: dict,
-    training_graph_sha256: str,
+    development: Data,
     training: dict,
 ) -> None:
     """Publish the model and preprocessing with their graph binding last."""
     _verify_training(training, state)
+    verify_graph(development, settings["protocol"], "development")
+    rows = development.original_node_indices.numpy()
+    partition = TrainingPartition(development.dataset_sha256, None, rows)
+    if (
+        partition.partition_sha256 != state.partition_sha256
+        or len(rows) != training["observation_count"]
+    ):
+        raise ValueError("Development graph does not match fitted preprocessing.")
     with TemporaryDirectory(dir=directory) as temporary:
         weights = Path(temporary) / "model.pt"
         sidecar = weights.with_name("preprocessing.json")
         torch.save(model.state_dict(), weights)
         save_preprocessing(sidecar, state, weights)
         graph = weights.with_name(GRAPH_BINDING)
+        saved_graph = weights.with_name(DEVELOPMENT_GRAPH)
+        np.savez(
+            saved_graph,
+            version=np.array(_GRAPH_SCHEMA_VERSION, dtype=np.int64),
+            **{key: development[key].numpy() for key in _GRAPH_FIELDS},
+        )
         binding = {
-            "version": 2,
+            "version": 3,
             "training": training,
             "settings": settings,
-            "training_graph_sha256": training_graph_sha256,
+            "training_graph_sha256": development.graph_sha256,
+            "development_graph_sha256": hashlib.sha256(
+                saved_graph.read_bytes()
+            ).hexdigest(),
             "weights_sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
             "preprocessing_sha256": hashlib.sha256(sidecar.read_bytes()).hexdigest(),
         }
@@ -50,6 +87,7 @@ def publish_model(
         )
         weights.replace(directory / weights.name)
         sidecar.replace(directory / sidecar.name)
+        saved_graph.replace(directory / saved_graph.name)
         graph.replace(directory / graph.name)
 
 
@@ -114,12 +152,14 @@ def read_model_bundle(
         raise ValueError(
             "Malformed model graph binding. Retrain using independent graphs."
         ) from exc
+    version = binding.get("version") if isinstance(binding, dict) else None
+    expected = {"version", "settings", "training_graph_sha256", "training", *digests}
+    if version == 3:
+        expected.add("development_graph_sha256")
     if (
-        not isinstance(binding, dict)
-        or binding.keys()
-        != {"version", "settings", "training_graph_sha256", "training", *digests}
-        or type(binding["version"]) is not int
-        or binding["version"] != 2
+        type(version) is not int
+        or version not in (2, 3)
+        or binding.keys() != expected
         or any(binding[key] != value for key, value in digests.items())
     ):
         raise ValueError(
@@ -147,7 +187,126 @@ def read_model_bundle(
         graph_protocol_sha256=json_digest(protocol),
         training_graph_sha256=training_graph,
     )
+    if version == 3:
+        expected_hash = binding["development_graph_sha256"]
+        _read_development_graph(directory, expected_hash)
+        digests["development_graph_sha256"] = expected_hash
     return state, digests, weights
+
+
+def _read_development_graph(directory: Path, expected_hash: str) -> bytes:
+    recovery = "Restore the matching DVC output or retrain for this cycle."
+    payload = _read_artifact(directory / DEVELOPMENT_GRAPH, recovery)
+    if hashlib.sha256(payload).hexdigest() != expected_hash:
+        raise ValueError(f"Development graph sidecar digest mismatch. {recovery}")
+    return payload
+
+
+def _saved_graph(
+    payload: bytes, raw: RawDataset, rows: np.ndarray, protocol: dict
+) -> Data:
+    """Decode the numeric archive and bind its arrays to canonical parent metadata."""
+    try:
+        with np.load(BytesIO(payload), allow_pickle=False) as saved:
+            if sorted(saved.files) != sorted(("version", *_GRAPH_FIELDS)):
+                raise ValueError("Unexpected fields in the graph archive.")
+            version = saved["version"]
+            if (
+                version.shape != ()
+                or version.dtype != np.int64
+                or version != _GRAPH_SCHEMA_VERSION
+            ):
+                raise ValueError("Unsupported development graph schema.")
+            arrays = {key: saved[key] for key in _GRAPH_FIELDS}
+        distances = arrays["edge_distance"]
+        edge_count = distances.size
+        expected = (
+            (np.int64, rows.shape),
+            (np.float64, (len(rows), 3)),
+            (np.int64, (2, edge_count)),
+            (np.float32, (edge_count,)),
+            (np.float32, (edge_count, 1)),
+            (np.float64, (edge_count,)),
+        )
+        for (name, values), (dtype, shape) in zip(
+            arrays.items(), expected, strict=True
+        ):
+            if (
+                values.shape != shape
+                or values.dtype != dtype
+                or not np.isfinite(values).all()
+            ):
+                raise ValueError(f"Invalid shape, dtype or values for {name}.")
+        if not np.array_equal(arrays["original_node_indices"], rows):
+            raise ValueError(
+                "Saved development graph membership differs from the verified split."
+            )
+        if not np.array_equal(arrays["coordinates"], raw.coordinates[rows]):
+            raise ValueError(
+                "Saved development graph coordinates differ from the parent."
+            )
+        edges = arrays["edge_index"]
+        if (edges < 0).any() or (edges >= len(rows)).any():
+            raise ValueError("Saved development graph has out-of-bounds edges.")
+    except (BadZipFile, EOFError, OSError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid development graph sidecar. Restore the matching output or retrain: {exc}"
+        ) from exc
+
+    graph = Data(
+        **{key: torch.from_numpy(values) for key, values in arrays.items()},
+        sample_ids=tuple(raw.sample_ids[index] for index in rows),
+        dataset_sha256=raw.dataset_sha256,
+        split_type="development",
+        graph_protocol=protocol,
+    )
+    graph.split_sha256 = graph_split_digest(raw, graph)
+    k = protocol["connectivity"].get("k_nearest")
+    if k is not None:
+        graph.effective_k = min(int(k), len(rows) - 1)
+    return graph
+
+
+def verify_development_graph(
+    directory: Path,
+    state: FittedPreprocessing,
+    bundle: dict[str, str | int],
+    raw: RawDataset,
+    folds: list[tuple[Data, Data]],
+    test: Data,
+    calibration: Data,
+    protocol: dict,
+) -> None:
+    """Verify the training population and exact graph used by the model bundle."""
+    rows = development_rows(raw, folds, test, calibration)
+    partition = TrainingPartition(raw.dataset_sha256, None, rows)
+    if (
+        state.dataset_sha256 != raw.dataset_sha256
+        or state.partition_sha256 != partition.partition_sha256
+        or bundle["training_observation_count"] != len(rows)
+    ):
+        raise ValueError(
+            "Final model does not match the verified development pool. Retrain for this cycle."
+        )
+    if "development_graph_sha256" in bundle:
+        payload = _read_development_graph(
+            directory, str(bundle["development_graph_sha256"])
+        )
+        if (
+            graph_digest(_saved_graph(payload, raw, rows, protocol))
+            != bundle["training_graph_sha256"]
+        ):
+            raise ValueError(
+                "Saved development graph binding differs from the model. Restore the matching output or retrain."
+            )
+    elif (
+        build_development_graph(raw, folds, test, calibration, protocol).graph_sha256
+        != bundle["training_graph_sha256"]
+    ):
+        raise ValueError(
+            "Legacy model graph binding differs from the reconstructed development graph. "
+            "Verify in the matching producer runtime or regenerate the results."
+        )
 
 
 def load_model_bundle(

@@ -27,11 +27,15 @@ from src.stages import (
     prepare_next_cycle_data,
     train,
 )
-from src.utilities import eval_utils, pred_utils
+from src.utilities import eval_utils, model_bundle, pred_utils
 from src.utilities.calibration_utils import CalibratedModel
 from src.utilities.drift_detection_utils import AnalyzeDrift
 from src.utilities.general_utils import load_data, load_params
-from src.utilities.graph_protocol import model_graph_settings, resolve_graph_protocol
+from src.utilities.graph_protocol import (
+    graph_digest,
+    model_graph_settings,
+    resolve_graph_protocol,
+)
 from src.utilities.model_bundle import publish_model
 from src.utilities.preprocessing import (
     TrainingPartition,
@@ -480,7 +484,7 @@ def _drift_bundle(
         RecordingModel([]),
         fit_preprocessing(raw, partition, scaler_type),
         model_graph_settings(protocol, "gcn", params),
-        graph.graph_sha256,
+        graph,
         training,
     )
     params["analyze_drift"].update(n_permutations=2, early_stopping={"enabled": False})
@@ -490,6 +494,108 @@ def _drift_bundle(
         "model": trained,
         "output": tmp_path / "drift",
     }
+
+
+def test_portable_development_graph(
+    generated: tuple[dict, Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A one-ULP distance change breaks legacy reconstruction and leaves v3 valid."""
+    params, paths = _drift_bundle(generated, tmp_path, None)
+    protocol = resolve_graph_protocol(params)
+    raw, folds, test, calibration = load_cycle_data(paths["base_data"], protocol)
+    directory = paths["model"]
+    binding_path = directory / model_bundle.GRAPH_BINDING
+    graph_path = directory / model_bundle.DEVELOPMENT_GRAPH
+    current_binding = json.loads(binding_path.read_bytes())
+    original = graph_path.read_bytes()
+
+    def read():
+        return model_bundle.read_model_bundle(
+            directory, raw.feature_names, raw.class_names, protocol
+        )[:2]
+
+    def verify():
+        state, bundle = read()
+        model_bundle.verify_development_graph(
+            directory, state, bundle, raw, folds, test, calibration, protocol
+        )
+
+    reconstructed = build_development_graph(raw, folds, test, calibration, protocol)
+    assert reconstructed.graph_sha256 == current_binding["training_graph_sha256"]
+    reconstructed.edge_distance[0] = torch.nextafter(
+        reconstructed.edge_distance[0], torch.tensor(float("inf"), dtype=torch.float64)
+    )
+    reconstructed.graph_sha256 = graph_digest(reconstructed)
+    assert reconstructed.graph_sha256 != current_binding["training_graph_sha256"]
+    monkeypatch.setattr(
+        model_bundle, "build_development_graph", Mock(return_value=reconstructed)
+    )
+    verify()
+    model_bundle.build_development_graph.assert_not_called()
+    graph_path.unlink()
+    with pytest.raises(ValueError, match=r"development_graph.npz"):
+        verify()
+    graph_path.write_bytes(original + b"changed")
+    with pytest.raises(ValueError, match="sidecar digest mismatch"):
+        verify()
+    graph_path.write_bytes(original)
+    with pytest.raises(ValueError, match="Model graph protocol does not match"):
+        model_bundle.read_model_bundle(
+            directory, raw.feature_names, raw.class_names, {**protocol, "version": 99}
+        )
+
+    with np.load(graph_path, allow_pickle=False) as archive:
+        arrays = dict(archive)
+    for field, values, reason in (
+        ("edge_distance", arrays["edge_distance"].astype(np.float32), "edge_distance"),
+        ("original_node_indices", arrays["original_node_indices"][::-1], "membership"),
+        ("coordinates", arrays["coordinates"] + 1, "coordinates differ"),
+        ("edge_index", arrays["edge_index"] - 100, "out-of-bounds"),
+    ):
+        np.savez(graph_path, **{**arrays, field: values})
+        binding_path.write_text(
+            json.dumps(
+                {
+                    **current_binding,
+                    "development_graph_sha256": hashlib.sha256(
+                        graph_path.read_bytes()
+                    ).hexdigest(),
+                }
+            )
+        )
+        with pytest.raises(ValueError, match=reason):
+            verify()
+
+    next_base = tmp_path / "next"
+    prepare_next_cycle_data.combine_split_data(
+        {
+            "base_data": paths["base_data"],
+            "prediction": paths["prediction_data"],
+            "output": next_base,
+        },
+        params,
+    )
+    next_graph = build_development_graph(
+        *load_cycle_data(next_base, protocol), protocol
+    )
+    np.savez(
+        graph_path,
+        version=arrays["version"],
+        **{field: next_graph[field].numpy() for field in arrays if field != "version"},
+    )
+    binding_path.write_text(json.dumps(current_binding))
+    with pytest.raises(ValueError, match="sidecar digest mismatch"):
+        verify()
+
+    legacy = current_binding.copy()
+    legacy.pop("development_graph_sha256")
+    legacy["version"] = 2
+    binding_path.write_text(json.dumps(legacy))
+    graph_path.unlink()
+    with pytest.raises(ValueError, match="matching producer runtime"):
+        verify()
 
 
 @pytest.mark.parametrize("scaler_type", ["StandardScaler", None])

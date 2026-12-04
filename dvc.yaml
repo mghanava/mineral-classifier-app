@@ -107,6 +107,7 @@ stages:
     - results/trained/cycle_1/model.pt
     - results/trained/cycle_1/preprocessing.json
     - results/trained/cycle_1/graph_binding.json
+    - results/trained/cycle_1/development_graph.npz
     params:
     - models.gcn
     - evaluate
@@ -165,6 +166,7 @@ stages:
     - results/trained/cycle_1/model.pt
     - results/trained/cycle_1/preprocessing.json
     - results/trained/cycle_1/graph_binding.json
+    - results/trained/cycle_1/development_graph.npz
     - results/evaluation/cycle_1/calibrator.pt
     - results/evaluation/cycle_1/calibration_binding.json
     - src/models/__init__.py
@@ -201,6 +203,7 @@ stages:
     - results/trained/cycle_1/model.pt
     - results/trained/cycle_1/preprocessing.json
     - results/trained/cycle_1/graph_binding.json
+    - results/trained/cycle_1/development_graph.npz
     - results/data/base/cycle_0/base_data.pt
     - results/data/prediction/cycle_1/pred_data.pt
     params:
@@ -323,6 +326,7 @@ stages:
     - results/trained/cycle_2/model.pt
     - results/trained/cycle_2/preprocessing.json
     - results/trained/cycle_2/graph_binding.json
+    - results/trained/cycle_2/development_graph.npz
     params:
     - models.gcn
     - evaluate
@@ -381,6 +385,7 @@ stages:
     - results/trained/cycle_2/model.pt
     - results/trained/cycle_2/preprocessing.json
     - results/trained/cycle_2/graph_binding.json
+    - results/trained/cycle_2/development_graph.npz
     - results/evaluation/cycle_2/calibrator.pt
     - results/evaluation/cycle_2/calibration_binding.json
     - src/models/__init__.py
@@ -417,6 +422,7 @@ stages:
     - results/trained/cycle_2/model.pt
     - results/trained/cycle_2/preprocessing.json
     - results/trained/cycle_2/graph_binding.json
+    - results/trained/cycle_2/development_graph.npz
     - results/data/base/cycle_1/base_data.pt
     - results/data/prediction/cycle_2/pred_data.pt
     params:
@@ -539,6 +545,7 @@ stages:
     - results/trained/cycle_3/model.pt
     - results/trained/cycle_3/preprocessing.json
     - results/trained/cycle_3/graph_binding.json
+    - results/trained/cycle_3/development_graph.npz
     params:
     - models.gcn
     - evaluate
@@ -597,6 +604,7 @@ stages:
     - results/trained/cycle_3/model.pt
     - results/trained/cycle_3/preprocessing.json
     - results/trained/cycle_3/graph_binding.json
+    - results/trained/cycle_3/development_graph.npz
     - results/evaluation/cycle_3/calibrator.pt
     - results/evaluation/cycle_3/calibration_binding.json
     - src/models/__init__.py
@@ -633,6 +641,7 @@ stages:
     - results/trained/cycle_3/model.pt
     - results/trained/cycle_3/preprocessing.json
     - results/trained/cycle_3/graph_binding.json
+    - results/trained/cycle_3/development_graph.npz
     - results/data/base/cycle_2/base_data.pt
     - results/data/prediction/cycle_3/pred_data.pt
     params:

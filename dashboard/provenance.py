@@ -1,5 +1,6 @@
 """Verify result correspondence within one explicitly refreshed local workspace."""
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -167,7 +168,9 @@ def _cycle_stages(cycle: int) -> tuple[str, ...]:
     )
 
 
-def _members(settings: dict, cycle: int) -> dict[str, tuple[str, ...]]:
+def _members(
+    settings: dict, cycle: int, *, portable_graph: bool
+) -> dict[str, tuple[str, ...]]:
     trained, evaluation, _, prediction, drift, _ = _cycle_stages(cycle)
     method = settings["evaluate"]["calibration_method"]
     optional = (
@@ -180,6 +183,7 @@ def _members(settings: dict, cycle: int) -> dict[str, tuple[str, ...]]:
             "model.pt",
             "preprocessing.json",
             "graph_binding.json",
+            *(("development_graph.npz",) if portable_graph else ()),
             *(
                 f"training_plots_dataset_{fold}.png"
                 for fold in range(1, settings["data"]["base"]["n_splits"] + 1)
@@ -546,6 +550,20 @@ def producer_scope(pipeline: dict, stage: str) -> dict:
     return scope
 
 
+def result_pipeline(settings: dict, definition: bytes | None) -> tuple[dict, bool]:
+    """Recognize the exact historical DVC definition before checking archived results."""
+    from scripts.setup_dvc import pipeline_definition
+
+    legacy = pipeline_definition(settings, portable_graph=False)
+    if definition is not None:
+        try:
+            if same_value(dvc_mapping(definition, "dvc.yaml"), legacy):
+                return legacy["stages"], False
+        except ValueError:
+            pass  # The stage verifier reports malformed definitions.
+    return pipeline_definition(settings)["stages"], True
+
+
 def check_dvc_stages(
     root: Path,
     settings: dict,
@@ -554,6 +572,7 @@ def check_dvc_stages(
     controls: tuple[bytes | None, ...],
     *,
     snapshots: dict[str, bytes] | None = None,
+    portable_graph: bool = True,
 ) -> tuple[dict[str, Evidence], list[str]]:
     """Check fresh local stage content against the applied topology and lock."""
     params_bytes, definition_bytes, lock_bytes, *_ = controls
@@ -598,7 +617,9 @@ def check_dvc_stages(
     members = {
         key: value
         for cycle in range(1, settings["cycles"] + 1)
-        for key, value in _members(settings, cycle).items()
+        for key, value in _members(
+            settings, cycle, portable_graph=portable_graph
+        ).items()
     }
     stages = {
         name: _dvc_stage(
@@ -615,13 +636,37 @@ def check_dvc_stages(
         )
         for name, spec in scope.items()
     }
+    if not portable_graph:
+        for cycle in range(1, settings["cycles"] + 1):
+            name = f"train_cycle_{cycle}"
+            if (
+                name not in stages
+                or stages[name].correspondence != Correspondence.MATCHING
+            ):
+                continue
+            try:
+                path = plain_path(
+                    root, f"results/trained/cycle_{cycle}/graph_binding.json"
+                )
+                binding = json.loads(path.read_bytes())
+                if binding.get("version") == 2:
+                    continue
+            except (OSError, ValueError, AttributeError):
+                pass
+            stage = stages[name]
+            stages[name] = replace(
+                stage,
+                correspondence=Correspondence.CONFLICT,
+                reasons=(
+                    *stage.reasons,
+                    f"{name}: this bundle requires the portable graph DVC contract. Restore the matching DVC definition or retrain.",
+                ),
+            )
     return stages, problems
 
 
 def verify_workspace(workspace: Workspace) -> Verification:
     """Check declared local evidence under the cooperative lock on explicit refresh."""
-    from scripts.setup_dvc import pipeline_definition
-
     started = perf_counter()
     root = workspace.root.resolve()
     applied = None
@@ -636,7 +681,7 @@ def verify_workspace(workspace: Workspace) -> Verification:
             if params_bytes is None:
                 raise ValueError("An applied configuration is required.")
             applied, settings = AppliedConfiguration.read(params_bytes)
-            pipeline = pipeline_definition(settings)["stages"]
+            pipeline, portable_graph = result_pipeline(settings, controls[1])
             paths = stage_paths(pipeline)
             stamp = WorkspaceStamp.capture(root, paths)
             if stamp.controls != controls:
@@ -644,7 +689,12 @@ def verify_workspace(workspace: Workspace) -> Verification:
                     "Workspace controls changed during verification. Refresh again."
                 )
             stages, problems = check_dvc_stages(
-                root, settings, pipeline, pipeline, controls
+                root,
+                settings,
+                pipeline,
+                pipeline,
+                controls,
+                portable_graph=portable_graph,
             )
             bootstrap, summaries = _read_summaries(root, settings, stages)
             _propagate(stages, _dependencies(pipeline))

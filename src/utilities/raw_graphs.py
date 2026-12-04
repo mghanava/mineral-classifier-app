@@ -115,7 +115,8 @@ def read_raw_graph(graph: Data) -> RawDataset:
     return raw
 
 
-def _split_digest(raw: RawDataset, graph: Data) -> str:
+def graph_split_digest(raw: RawDataset, graph: Data) -> str:
+    """Hash the parent, role, fold and ordered row indices of a graph."""
     identity = (
         raw.dataset_sha256,
         graph.split_type,
@@ -172,7 +173,7 @@ def build_raw_graph(
         graph.raw_schema_version = RAW_SCHEMA_VERSION
         graph.dataset_sha256 = raw.dataset_sha256
         graph.x = torch.tensor(raw.features[indices])
-        graph.split_sha256 = _split_digest(raw, graph)
+        graph.split_sha256 = graph_split_digest(raw, graph)
     graph.graph_protocol = protocol
     graph.graph_sha256 = graph_digest(graph)
     return graph
@@ -279,7 +280,7 @@ def _checked_split(
             "Graph partition row order, coordinates or sample IDs do not match the raw parent."
         )
     if (
-        getattr(graph, "split_sha256", None) != _split_digest(raw, graph)
+        getattr(graph, "split_sha256", None) != graph_split_digest(raw, graph)
         or graph.y is None
         or graph.y.dtype != torch.int64
         or not np.array_equal(graph.y.numpy(), raw.labels[rows])
@@ -325,14 +326,10 @@ def load_cycle_data(
     return raw, folds, test, calibration
 
 
-def build_development_graph(
-    raw: RawDataset,
-    folds: list[tuple[Data, Data]],
-    test: Data,
-    calibration: Data,
-    protocol: dict,
-) -> Data:
-    """Reconstruct the development pool in parent order from verified graphs."""
+def development_rows(
+    raw: RawDataset, folds: list[tuple[Data, Data]], test: Data, calibration: Data
+) -> NDArray[np.int64]:
+    """Verify development and held-out membership and return parent-ordered rows."""
     development = _verify_membership(
         len(raw.sample_ids),
         [
@@ -345,11 +342,22 @@ def build_development_graph(
         set(test.original_node_indices.tolist()),
         set(calibration.original_node_indices.tolist()),
     )
+    return np.array(sorted(development), dtype=np.int64)
+
+
+def build_development_graph(
+    raw: RawDataset,
+    folds: list[tuple[Data, Data]],
+    test: Data,
+    calibration: Data,
+    protocol: dict,
+) -> Data:
+    """Reconstruct the development pool in parent order from verified graphs."""
     return build_raw_graph(
         raw,
         protocol,
         "development",
-        indices=np.array(sorted(development), dtype=np.int64),
+        indices=development_rows(raw, folds, test, calibration),
     )
 
 

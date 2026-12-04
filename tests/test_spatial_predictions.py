@@ -114,7 +114,7 @@ def _write_bundle(workspace, settings, cycle, parent, folds, test, calibration):
         torch.nn.Module(),
         fitted_state,
         model_settings,
-        development.graph_sha256,
+        development,
         training,
     )
     _, bundle, _ = read_model_bundle(
@@ -249,7 +249,8 @@ def spatial_fixture(tmp_path_factory):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / path, destination)
         members = (
-            provenance._members(settings, 1) | provenance._members(settings, 2)
+            provenance._members(settings, 1, portable_graph=True)
+            | provenance._members(settings, 2, portable_graph=True)
         ).get(stage, ())
         for output in spec["outs"]:
             for path in [Path(output) / name for name in members] or [Path(output)]:

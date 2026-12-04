@@ -12,6 +12,8 @@ Record actual changes only. Use Added, Changed, Deprecated, Removed, Fixed and S
 
 ### Fixed
 
+- Verify the exact saved development graph in evaluation and Results across runtimes. New model bundles bind a numeric graph sidecar tracked by DVC. Retained version-2 bundles use strict reconstruction in a compatible producer runtime.
+
 - Reject nonpositive and nonfinite temperatures in active temperature configuration and at initialization, training, inference, save, and load. Valid temperature artifacts retain their existing format. Regenerate invalid legacy temperature calibrators.
 - Compute drift RBF MMD² with the diagonal-inclusive V-statistic. Every kernel pair contributes regardless of row order or duplicate values. Historical MMD numbers may differ when recomputed.
 

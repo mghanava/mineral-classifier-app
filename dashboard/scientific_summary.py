@@ -18,10 +18,13 @@ from src.utilities.graph_protocol import (
     resolve_graph_protocol,
     verify_graph,
 )
-from src.utilities.model_bundle import read_model_bundle, verified_calibrator
+from src.utilities.model_bundle import (
+    read_model_bundle,
+    verified_calibrator,
+    verify_development_graph,
+)
 from src.utilities.preprocessing import RawDataset, TrainingPartition
 from src.utilities.raw_graphs import (
-    build_development_graph,
     load_cycle_data,
     read_raw_graph,
     synthetic_schema,
@@ -315,7 +318,7 @@ class ScientificReader:
         return appended
 
     def bound_model(
-        self, cycle: int, base: BaseData
+        self, cycle: int, base: BaseData, *, verify_legacy_graph: bool = False
     ) -> tuple[ModelMetadata, dict, str]:
         """Check the deployed model and preprocessing against development membership."""
         name = self.settings["default_model"]
@@ -338,6 +341,17 @@ class ScientificReader:
             raise ValueError(
                 "Model and preprocessing are not bound to the expected development membership."
             )
+        if verify_legacy_graph or "development_graph_sha256" in bundle:
+            verify_development_graph(
+                directory,
+                state,
+                bundle,
+                base.raw,
+                base.folds,
+                base.test,
+                base.calibration,
+                self.protocol,
+            )
         training = read_json(directory / "graph_binding.json")["training"]
         seeds = training.get("seed_provenance")
         device = seeds.get("device") if isinstance(seeds, dict) else None
@@ -356,14 +370,8 @@ class ScientificReader:
         )
 
     def model(self, cycle: int, base: BaseData) -> tuple[ModelMetadata, dict, str]:
-        """Also verify the reconstructed training topology for overview evidence."""
-        metadata, bundle, partition = self.bound_model(cycle, base)
-        development = build_development_graph(
-            base.raw, base.folds, base.test, base.calibration, self.protocol
-        )
-        if metadata.training_graph_sha256 != development.graph_sha256:
-            raise ValueError("Model graph binding differs from the development graph.")
-        return metadata, bundle, partition
+        """Verify training topology for overview evidence on both bundle versions."""
+        return self.bound_model(cycle, base, verify_legacy_graph=True)
 
     def calibration(
         self, cycle: int, base: BaseData, bundle: dict

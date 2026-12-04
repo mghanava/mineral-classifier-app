@@ -112,6 +112,7 @@ def test_generate_pipeline(
 
         preprocess = f"results/trained/cycle_{cycle}/preprocessing.json"
         graph_binding = f"results/trained/cycle_{cycle}/graph_binding.json"
+        development_graph = f"results/trained/cycle_{cycle}/development_graph.npz"
         evaluation = stages[f"evaluate_cycle_{cycle}"]
         assert f"results/evaluation/cycle_{cycle}" in evaluation["outs"]
         prediction = stages[f"predict_cycle_{cycle}"]
@@ -136,6 +137,7 @@ def test_generate_pipeline(
             incoming,
             preprocess,
             graph_binding,
+            development_graph,
             f"results/trained/cycle_{cycle}/model.pt",
             f"{calibration}/calibration_binding.json",
             f"{calibration}/calibrator.pt",
@@ -145,12 +147,14 @@ def test_generate_pipeline(
         assert result_deps(evaluation) == training_deps | {
             preprocess,
             graph_binding,
+            development_graph,
             f"results/trained/cycle_{cycle}/model.pt",
         }
         drift = stages[f"analyze_drift_cycle_{cycle}"]
         assert {
             preprocess,
             graph_binding,
+            development_graph,
             f"results/trained/cycle_{cycle}/model.pt",
             f"{base}/base_data.pt",
             f"results/data/prediction/cycle_{cycle}/pred_data.pt",
@@ -219,6 +223,7 @@ def bundle_files(cycle: int, folds: int) -> dict[str, tuple[str, ...]]:
             "model.pt",
             "preprocessing.json",
             "graph_binding.json",
+            "development_graph.npz",
             *(f"training_plots_dataset_{fold}.png" for fold in range(1, folds + 1)),
         ),
         f"evaluation/cycle_{cycle}": (

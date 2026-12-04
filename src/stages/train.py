@@ -170,7 +170,7 @@ def run_training(paths, params, model_name, cycle_num):
         final_model,
         preprocessing,
         settings,
-        development.graph_sha256,
+        development,
         training,
     )
     print(

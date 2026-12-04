@@ -49,7 +49,7 @@ def base_diagnostics(directory: str, n_splits: int) -> list[str]:
     ]
 
 
-def pipeline_definition(params: dict) -> dict:
+def pipeline_definition(params: dict, *, portable_graph: bool = True) -> dict:
     """Describe the fine-grained pipeline for an explicit scientific configuration."""
     cycles = range(params["cycles"] + 1)[1:]  # Skip cycle 0 (bootstrap)
     model = params["default_model"]
@@ -130,6 +130,8 @@ def pipeline_definition(params: dict) -> dict:
             f"{trained}/preprocessing.json",
             f"{trained}/graph_binding.json",
         ]
+        if portable_graph:
+            model_bundle.append(f"{trained}/development_graph.npz")
         stages["stages"][f"train_cycle_{cycle}"] = {
             "cmd": f"python src/stages/train.py --cycle {cycle} --model {model}",
             "deps": [
