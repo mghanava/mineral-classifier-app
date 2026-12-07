@@ -10,6 +10,7 @@ import streamlit as st
 from numpy.typing import NDArray
 
 from dashboard.artifacts import Workspace
+from dashboard.baseline_evidence import read_baseline
 from dashboard.components import show_artifact
 from dashboard.experiment_summary import is_matching
 from dashboard.provenance import Availability, Evidence, Verification
@@ -213,6 +214,51 @@ def _figure(workspace: Workspace, path: Path, width: int) -> None:
         st.info(f"Original diagnostic unavailable · {path.name}.")
 
 
+def _render_final_test_comparison(
+    workspace: Workspace, cycle: int, checked: Verification | None
+) -> None:
+    evidence = read_baseline(workspace, cycle, checked)
+    if evidence is None:
+        return
+    st.markdown("#### Final-test model comparison")
+    record = evidence.record
+    if record is None:
+        st.info(
+            "Verified model comparison unavailable. Refresh result evidence after running the evaluation."
+        )
+        return
+    st.caption(
+        f"Synthetic final-test split · {len(record['sample_ids']):,} shared observations"
+    )
+    if record["status"] != "complete":
+        missing = ", ".join(record["missing_classes"])
+        st.info(f"All-class comparison unavailable. Missing test classes: {missing}.")
+        return
+    columns = {
+        "Metric": [
+            "Balanced accuracy",
+            *(
+                f"Recall · {name} (n={count})"
+                for name, count in zip(
+                    record["class_names"], record["support"], strict=True
+                )
+            ),
+            "Log loss",
+        ],
+    }
+    for key, label in (
+        ("gcn", "GCN before calibration"),
+        ("logistic", "Logistic regression without calibration"),
+    ):
+        arm = record["arms"][key]
+        columns[label] = [
+            _formatted(arm["balanced_accuracy"]),
+            *(_formatted(value) for value in arm["recall"]),
+            _formatted(arm["log_loss"], percent=False),
+        ]
+    st.dataframe(pd.DataFrame(columns), hide_index=True)
+
+
 def render_classification(
     workspace: Workspace,
     cycle: int,
@@ -272,6 +318,7 @@ def render_classification(
             _figure(
                 workspace, Path(f"evaluation/cycle_{cycle}/confusion_matrix.png"), 600
             )
+        _render_final_test_comparison(workspace, cycle, checked)
         return
     if summary and summary.prediction:
         st.markdown("#### Published calibrated scores")

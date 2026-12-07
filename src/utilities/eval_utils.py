@@ -12,6 +12,7 @@ Isotonic Regression, Platt Scaling, Beta Calibration, and Dirichlet Calibration.
 
 import json
 import os
+from collections.abc import Callable
 from typing import Literal
 
 import numpy as np
@@ -61,6 +62,7 @@ def evaluate_with_calibration(
     save_path: str | None = None,
     *,
     cycle_num: int = 1,
+    observe_test_logits: Callable | None = None,
 ):
     """Evaluate a model's performance with and without calibration, and save results.
 
@@ -90,6 +92,7 @@ def evaluate_with_calibration(
         save_path (str): Directory path to save outputs
         seed: Calibration split seed or None for unseeded fitting.
         cycle_num: Cycle used to derive the calibration initialization seed.
+        observe_test_logits: Optional observer of ordered test IDs and raw logits.
 
     Returns:
         dict: Dictionary containing metrics before and after calibration:
@@ -131,6 +134,10 @@ def evaluate_with_calibration(
     with torch.no_grad():
         test_logits = model(test_data)
         calib_logits = model(calibration_data)
+    if observe_test_logits is not None:
+        observe_test_logits(
+            test_data.sample_ids, test_logits.detach().cpu().numpy().copy()
+        )
     # Calculate metrics before calibration
     uncalibrated_probs = F.softmax(test_logits, dim=1)
     uncalibrated_pred = uncalibrated_probs.argmax(dim=1)

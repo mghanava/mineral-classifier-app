@@ -53,6 +53,7 @@ def test_research_matches_canonical_defaults():
 def test_quick_demo_matches_actual_experiment_a():
     """Match the entire verified A configuration and keep its budget warnings."""
     applied = apply_preset(load_preset("quick_demo"))
+    assert applied.configuration["evaluate"].pop("logistic_baseline") is True
     encoded = json.dumps(applied.configuration, sort_keys=True, separators=(",", ":"))
     assert sha256(encoded.encode()).hexdigest() == _EXPERIMENT_A_SHA256
     assert {

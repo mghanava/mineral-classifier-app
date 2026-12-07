@@ -17,5 +17,6 @@ overrides:
     patience_early_stopping: 5
   evaluate:
     n_epochs: 20
+    logistic_baseline: true
   analyze_drift:
     n_permutations: 19

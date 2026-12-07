@@ -162,6 +162,7 @@ def pipeline_definition(params: dict, *, portable_graph: bool = True) -> dict:
             "deps": [
                 "src/stages/evaluate.py",
                 "src/utilities/eval_utils.py",
+                "src/utilities/logistic_baseline.py",
                 "src/utilities/general_utils.py",
                 *calibration_helpers,
                 *bundle_helpers,

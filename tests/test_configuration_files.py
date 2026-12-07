@@ -55,6 +55,7 @@ def test_preview_and_apply_are_separate_and_allow_warnings(active_file):
         {
             "cycles": 0,
             "default_model": "gat",
+            "evaluate": {"logistic_baseline": False},
             "data": {
                 "base": {
                     "n_splits": 4,

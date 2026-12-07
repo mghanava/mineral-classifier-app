@@ -554,14 +554,25 @@ def result_pipeline(settings: dict, definition: bytes | None) -> tuple[dict, boo
     """Recognize the exact historical DVC definition before checking archived results."""
     from scripts.setup_dvc import pipeline_definition
 
-    legacy = pipeline_definition(settings, portable_graph=False)
+    current = pipeline_definition(settings)
     if definition is not None:
         try:
-            if same_value(dvc_mapping(definition, "dvc.yaml"), legacy):
-                return legacy["stages"], False
+            observed = dvc_mapping(definition, "dvc.yaml")
+            if not settings["evaluate"].get("logistic_baseline", False):
+                for portable_graph in (True, False):
+                    legacy = pipeline_definition(
+                        settings, portable_graph=portable_graph
+                    )
+                    if same_value(observed, legacy):
+                        return legacy["stages"], portable_graph
+                    for name, spec in legacy["stages"].items():
+                        if name.startswith("evaluate_cycle_"):
+                            spec["deps"].remove("src/utilities/logistic_baseline.py")
+                    if same_value(observed, legacy):
+                        return legacy["stages"], portable_graph
         except ValueError:
             pass  # The stage verifier reports malformed definitions.
-    return pipeline_definition(settings)["stages"], True
+    return current["stages"], True
 
 
 def check_dvc_stages(

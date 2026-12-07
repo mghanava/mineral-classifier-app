@@ -6,6 +6,10 @@ Record actual changes only. Use Added, Changed, Deprecated, Removed, Fixed and S
 
 ## [Unreleased]
 
+### Added
+
+- Compare raw GCN and feature-only logistic regression scores on the same synthetic final-test rows in Quick demo. Other synthetic GCN configurations can opt in with `evaluate.logistic_baseline`.
+
 ### Changed
 
 - Present synthetic drift in Results as a descriptive comparison, with recorded p-values and neutral report cutoff labels. Keep the original producer reports available.

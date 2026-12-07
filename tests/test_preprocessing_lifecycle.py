@@ -36,6 +36,7 @@ from src.utilities.graph_protocol import (
     model_graph_settings,
     resolve_graph_protocol,
 )
+from src.utilities.logistic_baseline import COMPARISON_FILE
 from src.utilities.model_bundle import publish_model
 from src.utilities.preprocessing import (
     TrainingPartition,
@@ -357,6 +358,33 @@ def test_final_model_evaluation_and_prediction_share_frozen_state(
         calibration["graph_binding_sha256"]
         == hashlib.sha256((trained / "graph_binding.json").read_bytes()).hexdigest()
     )
+
+    eval_paths = {"base": base, "model": trained, "output": evaluation}
+    companion = evaluation / COMPARISON_FILE
+    original_metrics = (evaluation / "metrics.json").read_bytes()
+    params["evaluate"]["logistic_baseline"] = True
+    evaluate.run_evaluation(eval_paths, params, "gcn")
+    assert len(model_calls) == 4
+    assert (evaluation / "metrics.json").read_bytes() == original_metrics
+    torch.testing.assert_close(calibration_fit[1][0], logits)
+    torch.testing.assert_close(calibration_fit[1][1], labels)
+    retained = companion.read_bytes()
+    assert json.loads(retained)["sample_ids"] == list(test_graph.sample_ids)
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            evaluate,
+            "write_comparison",
+            Mock(side_effect=ValueError("publication failed")),
+        )
+        with pytest.raises(ValueError, match="publication failed"):
+            evaluate.run_evaluation(eval_paths, params, "gcn")
+    assert companion.read_bytes() == retained
+    assert (evaluation / "metrics.json").read_bytes() == original_metrics
+    params["evaluate"]["logistic_baseline"] = False
+    evaluate.run_evaluation(eval_paths, params, "gcn")
+    assert not companion.exists()
+    assert (evaluation / "metrics.json").read_bytes() == original_metrics
+    del model_calls[2:]
 
     predictions = tmp_path / "predictions"
     paths = {

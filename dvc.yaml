@@ -85,6 +85,7 @@ stages:
     deps:
     - src/stages/evaluate.py
     - src/utilities/eval_utils.py
+    - src/utilities/logistic_baseline.py
     - src/utilities/general_utils.py
     - src/utilities/calibration_utils.py
     - src/utilities/early_stopping.py
@@ -304,6 +305,7 @@ stages:
     deps:
     - src/stages/evaluate.py
     - src/utilities/eval_utils.py
+    - src/utilities/logistic_baseline.py
     - src/utilities/general_utils.py
     - src/utilities/calibration_utils.py
     - src/utilities/early_stopping.py
@@ -523,6 +525,7 @@ stages:
     deps:
     - src/stages/evaluate.py
     - src/utilities/eval_utils.py
+    - src/utilities/logistic_baseline.py
     - src/utilities/general_utils.py
     - src/utilities/calibration_utils.py
     - src/utilities/early_stopping.py

@@ -148,6 +148,7 @@ _SCHEMA = {
     "train": {**_OPTIMIZER_FIELDS, "seed": _SEED, "max_grad_norm": _REAL},
     "evaluate": {
         **_OPTIMIZER_FIELDS,
+        "logistic_baseline": _BOOL,
         "seed": _SEED,
         "initial_temperature": _REAL,
         "n_bins": _POS_INT,
@@ -231,7 +232,7 @@ class _Validator:
         for key, field in schema.items():
             child = _key_path(path, key)
             if key not in value:
-                if require_keys:
+                if require_keys and child != "evaluate.logistic_baseline":
                     self.issue(
                         child,
                         "missing_key",
@@ -664,6 +665,14 @@ class _Validator:
             severity="warning",
         )
         self.optimizer("train")
+
+        path = "evaluate.logistic_baseline"
+        if self.values.get(path) is True and self.values.get("default_model") != "gcn":
+            self.issue(
+                path,
+                "incompatible_model",
+                "Select GCN or disable the logistic baseline.",
+            )
 
         method = self.values.get("evaluate.calibration_method")
         if method is None:

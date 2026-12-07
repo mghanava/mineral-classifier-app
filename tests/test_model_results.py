@@ -11,6 +11,7 @@ from test_spatial_predictions import spatial_fixture as spatial_fixture
 from test_spatial_predictions import workspace as workspace
 
 from dashboard.artifacts import Workspace
+from dashboard.baseline_evidence import read_baseline
 from dashboard.model_results import (
     BatchDiagnostics,
     calibration_change,
@@ -21,6 +22,9 @@ from dashboard.model_results import (
 from dashboard.provenance import verify_workspace
 from dashboard.scientific_summary import ClassificationMetrics
 from dashboard.spatial_predictions import ProbabilityFamily, verify_prediction_join
+from src.configuration_files import configuration_operation
+from src.configuration_yaml import parse_configuration_yaml
+from src.utilities.logistic_baseline import COMPARISON_FILE
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -45,6 +49,19 @@ def test_published_tables_and_calibration_directions():
     assert optimizer_applicability("isotonic", True)
     assert optimizer_applicability("dirichlet", False)
     assert optimizer_applicability("dirichlet", True) is None
+
+
+def test_comparison_unavailable_only_when_expected(tmp_path):
+    """Show missing evidence only after reading an enabled configuration."""
+    workspace = Workspace(tmp_path)
+    assert read_baseline(workspace, 1, None) is None
+    workspace.params.write_text("evaluate: {logistic_baseline: false}\n")
+    assert read_baseline(workspace, 1, None) is None
+    workspace.params.write_text("evaluate: {logistic_baseline: true}\n")
+    evidence = read_baseline(workspace, 1, None)
+    assert evidence is not None and evidence.record is None
+    with configuration_operation(workspace.params):
+        assert read_baseline(workspace, 1, None) is None
 
 
 def test_confusion_preserves_class_mapping_and_undefined_rates():
@@ -130,6 +147,34 @@ def test_quick_demo_result_journey(
     assert str(reads[-1]) == f"evaluation/cycle_{cycle}/confusion_matrix.png"
     assert any(f"{test_count} observations" in item.value for item in app.caption)
     assert list(app.dataframe[0].value["Metric"]) == ["Accuracy", "Macro F0.5", "MCC"]
+    settings = parse_configuration_yaml(
+        (tmp_path / "params.yaml").read_bytes(), source="fixture"
+    )
+    if settings["evaluate"].get("logistic_baseline"):
+        comparison = app.dataframe[1].value
+        assert list(comparison.columns) == [
+            "Metric",
+            "GCN before calibration",
+            "Logistic regression without calibration",
+        ]
+        assert comparison["Metric"].iloc[[0, -1]].tolist() == [
+            "Balanced accuracy",
+            "Log loss",
+        ]
+        companion = tmp_path / f"results/evaluation/cycle_{cycle}" / COMPARISON_FILE
+        original = companion.read_bytes()
+        assert read_baseline(workspace, cycle, checked).record
+        for invalid in (
+            b"{",
+            original.replace(b'"cycle": ' + str(cycle).encode(), b'"cycle": 9'),
+        ):
+            companion.write_bytes(invalid)
+            assert read_baseline(workspace, cycle, checked).record is None
+        companion.write_bytes(original)
+        checked = verify_workspace(workspace)
+        app.session_state["mineral_dashboard"].result_verification = checked
+    else:
+        assert read_baseline(workspace, cycle, checked) is None
     reads.clear()
     _find(app, "segmented_control", "Classification population").select(
         "Incoming prediction batch"
